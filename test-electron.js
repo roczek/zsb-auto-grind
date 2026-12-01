@@ -9,8 +9,10 @@ const { hubControls } = require('./hub');
 const { createOperations } = require('./operations');
 const dataRoot = path.join(require('node:os').tmpdir(), 'opencode');
 fs.mkdirSync(dataRoot, { recursive: true });
-const directory = process.env.ZSB_TEST_DIRECTORY ||
-  fs.mkdtempSync(path.join(dataRoot, 'zsb-auto-grind-electron-'));
+// Windows runners can provide an 8.3 TEMP path. Match Chromium's canonical
+// loaded path rather than using a short-name alias as the synthetic app path.
+const directory = fs.realpathSync.native(process.env.ZSB_TEST_DIRECTORY ||
+  fs.mkdtempSync(path.join(dataRoot, 'zsb-auto-grind-electron-')));
 app.setPath('userData', path.join(directory, 'user-data'));
 app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
@@ -40,6 +42,8 @@ app.whenReady().then(async () => {
     show: false, webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   await win.loadFile(path.join(panel, 'index.html'));
+  assert.equal(win.webContents.getURL(), require('node:url').pathToFileURL(path.join(panel, 'index.html')).href,
+    'Synthetic panel URL must match the canonical app path');
   const controls = hubControls({ app: { getAppPath: () => directory }, BrowserWindow });
   await controls.start('synthetic-account');
   await controls.auto('synthetic-account');
