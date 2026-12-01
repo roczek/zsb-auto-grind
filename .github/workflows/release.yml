@@ -1,0 +1,35 @@
+name: Release preview
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check release version
+        run: node -e "if ('v' + require('./plugin.json').version !== process.env.RELEASE_TAG) throw new Error('Tag and manifest versions differ')"
+      - run: npm run check
+      - run: npm test
+      - run: npm run package
+      - name: Publish preview and checksums
+        shell: pwsh
+        run: |
+          $assets = @(Get-ChildItem dist/*.zip)
+          if ($assets.Count -ne 1) { throw 'Expected one plugin ZIP.' }
+          $assets | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS -Encoding utf8
+          gh release create $env:RELEASE_TAG $assets[0].FullName dist/SHA256SUMS --verify-tag --prerelease --title "Auto Grind $env:RELEASE_TAG - community preview" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
