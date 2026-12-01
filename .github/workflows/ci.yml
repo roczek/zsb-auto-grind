@@ -19,4 +19,8 @@ jobs:
           node-version: '24'
       - run: npm run check
       - run: npm test
+      - run: npm ci
+        if: runner.os == 'Windows'
+      - run: npm run test:electron
+        if: runner.os == 'Windows'
       - run: npm run package

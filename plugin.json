@@ -1,7 +1,7 @@
 {
   "id": "auto-grind",
   "name": "Auto Grind",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Level selected accounts toward 5,000 Premier with Hub Auto clicking, case opening and staged skillmaps.",
   "minCore": "1.2.8",
   "main": "index.js",

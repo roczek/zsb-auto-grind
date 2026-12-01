@@ -50,20 +50,21 @@ class SiteError extends Error {
   }
 }
 
-function routedSite(ctx, id) {
+function routedSite(ctx, id, request = (path, options) => ctx.request(id, path, options)) {
   async function read(path) {
-    const result = await ctx.request(id, path, { tries: 1, timeoutMs: TIMEOUT });
+    const result = await request(path, { tries: 1, timeoutMs: TIMEOUT });
     if (result?.kind !== 'ok') throw new SiteError(result);
     return result;
   }
   async function write(path, body, method = 'POST') {
-    return ctx.request(id, path, { method, body, tries: 1, timeoutMs: TIMEOUT });
+    return request(path, { method, body, tries: 1, timeoutMs: TIMEOUT });
   }
   return {
     me: async () => (await read('/api/me')).json,
     stock: async () => {
       const stock = (await read('/api/cases')).json;
-      if (!Array.isArray(stock) || stock.some(row => !itemId(row?._id) || !whole(row.amount))) {
+      if (!Array.isArray(stock) || stock.some(row => !itemId(row?._id) || !whole(row.amount)) ||
+          new Set(stock.map(row => row._id)).size !== stock.length) {
         throw Error('Could not verify case stock.');
       }
       return stock;

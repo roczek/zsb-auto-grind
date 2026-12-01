@@ -13,9 +13,10 @@ personal account data from public reports.
 ## Make a change
 
 1. Fork and clone the repository.
-2. Use Node.js 22+; no npm dependency installation is needed.
+2. Use Node.js 22+ for offline tests, or 22.12+ for Electron integration.
 3. Make a focused change and add a regression test when fixing behavior.
-4. Run `npm run check` and `npm test`.
+4. Run `npm run check` and `npm test`. On Windows, also run `npm ci` and
+   `npm run test:electron` for the isolated panel fixture.
 5. Open a pull request describing the problem, change, and verification.
 
 Keep the original author's attribution and license notices.
