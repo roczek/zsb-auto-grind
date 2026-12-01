@@ -17,6 +17,11 @@ plugin, including saved plans, inventory cleanup, and compatibility checks.
 
 ## Install
 
+Install ZSB Hub first using the [Hub download repository](https://github.com/GothGirlZSB/zsb-hub-releases)
+and its [latest release](https://github.com/GothGirlZSB/zsb-hub-releases/releases/latest).
+The Hub README includes Windows installation instructions; release notes list
+the available platform downloads. Plugin compatibility is checked separately below.
+
 1. Download the plugin ZIP from [Releases](https://github.com/roczek/zsb-auto-grind/releases).
    Use the named plugin asset, rather than GitHub's automatic source archive.
 2. In ZSB Hub, open **Plugins → Custom plugins → Import .zip**.
