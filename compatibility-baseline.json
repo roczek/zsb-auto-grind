@@ -1,0 +1,54 @@
+{
+  "common": {
+    "src/plugins/host.js": "e9d42e7039fe66f4189e29dbb25ee80e4496d513c421400fa75ec05194de3835",
+    "src/app/auth.js": "72aa03308acb076b737ef6d2a72689d2d121800bc4b1a6a8a562aa2921a6b911",
+    "src/app/preload.js": "86e6dbba44a645a13e2073cac31522b1001d3ca16fb915437fa495b2cef1bb97",
+    "src/core/index.js": "d44431c67707bff3af9843acf1f5b6a1a37bd676c64eef6a59fbefeecb242d42",
+    "src/core/engine.js": "c2c3d77ed79c0a087ce3f1560d32d7a405602936ab6db54c7e5df95232605ce7",
+    "src/core/site.js": "d9b52bda6f99c946a5a445bbc412726446e68634ec395b27461561dad3069925"
+  },
+  "profiles": [
+    {
+      "label": "Hub 1.2.30", "electron": "41.1.1",
+      "files": {
+        "src/app/transport.js": "b72ff4073532dac096831cbda87ae40a43b0a9f2504699546819ef657a9a560e",
+        "src/core/store.js": "470d13396f6136b944d0084d8c12f72e4a0b3665f0a823fc3dcb7fca6198ff2e",
+        "main.js": "6257cf29a23a4b16013f6bec3e7114c42f8bc1a96585b48f969fd2c7c50144f3"
+      }
+    },
+    {
+      "label": "Hub 1.2.31", "electron": "41.1.1",
+      "files": {
+        "src/app/transport.js": "b72ff4073532dac096831cbda87ae40a43b0a9f2504699546819ef657a9a560e",
+        "src/core/store.js": "71f708917f8d7df63a9a37782541f6f3737f8ee1ba53c3a1bc8197aaa322efb4",
+        "main.js": "6257cf29a23a4b16013f6bec3e7114c42f8bc1a96585b48f969fd2c7c50144f3"
+      }
+    },
+    {
+      "label": "Hub 1.2.32", "electron": "41.1.1",
+      "files": {
+        "src/app/transport.js": "873e44f9e239b2e2e0bf6405d7c2da48a790d2690f1039b97f97afbe13bdd16e",
+        "src/core/store.js": "71f708917f8d7df63a9a37782541f6f3737f8ee1ba53c3a1bc8197aaa322efb4",
+        "main.js": "f0a727bb707ee90a3ca53d44bc0d0cd96ce01cbccda619e8f943cd59fd228139"
+      }
+    },
+    {
+      "label": "Hub 1.2.33", "electron": "41.1.1",
+      "files": {
+        "src/app/transport.js": "d0314c22cd482aa6bfd43e596ecac94af0290f9f08d7ecf3258d3216c3c78cf6",
+        "src/core/store.js": "71f708917f8d7df63a9a37782541f6f3737f8ee1ba53c3a1bc8197aaa322efb4",
+        "main.js": "f0a727bb707ee90a3ca53d44bc0d0cd96ce01cbccda619e8f943cd59fd228139"
+      }
+    }
+  ],
+  "apis": {
+    "auto-grind": {
+      "context": ["data.get", "data.set", "settings.get", "settings.setOptions", "settings.onChange", "accounts.get", "accounts.list", "accounts.stats", "accounts.busy", "accounts.setBusy", "panel.action", "panel.tab", "panel.badge", "shared.get", "shared.set", "request", "on", "every"],
+      "electron": ["app.getAppPath", "BrowserWindow.getAllWindows"]
+    },
+    "zsb-account-setup": {
+      "context": ["settings.get", "settings.set", "settings.setOptions", "network.state", "panel.action", "panel.tab", "shared.get", "shared.set"],
+      "electron": ["app.getAppPath", "BrowserWindow", "session.fromPartition", "ipcMain.on", "ipcMain.removeListener", "clipboard.readText", "clipboard.writeText"]
+    }
+  }
+}

@@ -1,0 +1,58 @@
+# Auto Grind for ZSB Hub
+
+[![CI](https://github.com/roczek/zsb-auto-grind/actions/workflows/ci.yml/badge.svg)](https://github.com/roczek/zsb-auto-grind/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A JavaScript plugin for managing Case Clicker Online leveling plans inside
+ZSB Hub. This repository publishes the continued development of the original
+plugin, including saved plans, inventory cleanup, and compatibility checks.
+
+## Features
+
+- Per-account case budgets, cash reserves, skill priorities, and progress targets.
+- Restart recovery for saved plans and pending operations.
+- Server-directed retry delays and checks before repeating uncertain writes.
+- A read-only compatibility guard against reviewed Hub integration files.
+- Optional enrollment from [Routed Account Setup](https://github.com/roczek/zsb-account-setup).
+
+## Install
+
+1. Download the plugin ZIP from [Releases](https://github.com/roczek/zsb-auto-grind/releases).
+   Use the named plugin asset, rather than GitHub's automatic source archive.
+2. In ZSB Hub, open **Plugins → Custom plugins → Import .zip**.
+3. This community build is unsigned; Hub must allow unverified plugins to load it.
+4. Enable the plugin and check that its panel reports **Compatibility OK**.
+5. Open **Farming → Auto Grind**, select an account, preview a plan, then save it.
+
+Reviewed compatibility profiles cover Hub **1.2.30–1.2.33** and Electron
+**41.1.1**. A version number alone does not establish compatibility.
+See [usage and release history](USAGE.md) for all settings and limitations.
+
+## Development
+
+Requires Node.js 22+ and Git. There are no npm dependencies to install.
+
+```sh
+npm run check
+npm test
+npm run package
+```
+
+The existing suite contains **45 passing offline tests**, covering rate limits,
+restart recovery, inventory handling, persistence failures, and compatibility.
+Tests use synthetic data and mocked Hub interfaces. They do not establish
+current live-service compatibility.
+
+Packaging creates `dist/auto-grind-1.3.1.zip` from committed files in `HEAD`.
+
+## Maintenance and attribution
+
+Originally created by **Rowan Kavanagh ([rowkav09](https://github.com/rowkav09))**.
+Antoni ([roczek](https://github.com/roczek)) is continuing development from
+version **1.0.0**, with the original author's permission.
+
+This repository starts from the local **1.3.1** archive. It does not reconstruct
+the upstream Git history. The original MIT copyright notice is preserved in
+[LICENSE](LICENSE).
+
+Bug reports and contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).

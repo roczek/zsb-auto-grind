@@ -1,0 +1,13 @@
+{
+  "name": "zsb-auto-grind",
+  "version": "1.3.1",
+  "private": true,
+  "description": "Case Clicker Online leveling plans for ZSB Hub",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "check": "node scripts/check.js",
+    "test": "node --test test-regressions.js test-compatibility.js",
+    "package": "node scripts/package.js"
+  }
+}
