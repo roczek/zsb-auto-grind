@@ -6,6 +6,8 @@ const {
 } = require('./planning');
 const { routedSite, cheapDropIds, refused, retryDelay } = require('./site');
 const { guard } = require('./compatibility');
+const { createOperations, safely } = require('./operations');
+const { loadState, validatePreferences } = require('./state');
 
 const CASE_OPTIONS = ['case', 'caseMax', 'target', 'continueOpening', 'keepCash', 'sellMode', 'sellMax'];
 const DEFAULT_CASE = { value: 'cheapest', label: 'Cheapest unlocked weapon case' };
@@ -19,7 +21,15 @@ const fail = error => ({ ok: false, error });
 let cleanup;
 
 function run(ctx, hub, compatibility = null) {
-  let jobs = ctx.data.get()?.jobs || {};
+  let saved, jobs;
+  try { ({ data: saved, jobs } = loadState(ctx.data.get())); }
+  catch {
+    ctx.panel.tab('Auto Grind', () => ({ blocks: [
+      ...(compatibility ? [{ type: 'notice', text: compatibility.summary }, compatibility.button] : []),
+      { type: 'notice', text: 'Could not read valid Auto Grind plans. Restore the plugin data from a valid backup, then re-enable Auto Grind. Saved data has not been overwritten.' },
+    ] }));
+    return () => {};
+  }
   let stopped = false;
   let catalog = [];
   let catalogAt = 0;
@@ -32,6 +42,28 @@ function run(ctx, hub, compatibility = null) {
   const waiting = new Set();
   const cooldowns = new Map();
   const cleanupAt = new Map();
+  const marks = new Set();
+  const failures = new Map();
+  const tickets = new Map();
+  const enrolling = new Set();
+  let previewVersion = 0;
+  const isStopped = () => stopped || ctx.stopping;
+  function setMark(id, value) {
+    ctx.accounts.setBusy(id, value);
+    if (value) marks.add(id);
+    else marks.delete(id);
+  }
+  const operations = createOperations({
+    stopped: isStopped,
+    onIdle(id) {
+      if (working !== id && !jobs[id]?.bulkSale && marks.has(id)) setMark(id, null);
+    },
+  });
+  const site = id => routedSite(ctx, id, (path, options) =>
+    operations.run(id, () => {
+      if (!ctx.accounts.get(id)?.healthy) throw Error('Waiting for healthy Hub clicking.');
+      return ctx.request(id, path, options);
+    }));
   const setting = key => ctx.settings.get(key);
   const chosen = () => setting('account');
   const removed = id => !Object.hasOwn(jobs, id) || !ctx.accounts.get(id);
@@ -42,30 +74,48 @@ function run(ctx, hub, compatibility = null) {
     const next = { ...jobs };
     if (job) next[id] = job;
     else delete next[id];
-    ctx.data.set({ jobs: next });
+    const data = { ...saved, jobs: next };
+    ctx.data.set(data);
+    saved = data;
     jobs = next;
+    if (views.has(id)) views.get(id).storageError = false;
   }
 
   function retryAt(id) {
     return Math.max(cooldowns.get(id) || 0, jobs[id]?.notBefore || 0);
   }
 
-  function postpone(id, result, status) {
+  function postpone(id, result, status, cause = result) {
     if (stopped || ctx.stopping) return;
+    const previous = failures.get(id);
+    if (cause && previous?.cause === cause) return;
+    failures.set(id, { cause });
     const job = jobs[id];
     const at = Math.max(retryAt(id), Date.now() + retryDelay(result, job?.failures || 0));
     cooldowns.set(id, at);
     due.set(id, at);
-    if (job) writeJob(id, { ...job, notBefore: at, failures: Math.min(6, (job.failures || 0) + 1) });
-    updateView(id, { status });
+    let storageError = false;
+    if (job) {
+      try { writeJob(id, { ...job, notBefore: at, failures: Math.min(6, (job.failures || 0) + 1) }); }
+      catch {
+        storageError = true;
+        status = 'Could not save Auto Grind state. Waiting before retrying; any pending change still needs review.';
+      }
+    }
+    updateView(id, { status, storageError });
   }
 
   function checkCooldown(id) {
+    if (isStopped()) throw Error('Auto Grind stopped.');
+    if (operations.blocked(id)) throw Error('Waiting for the previous Hub operation to finish.');
     if (retryAt(id) > Date.now()) throw Error('Waiting for the site until ' + new Date(retryAt(id)).toLocaleTimeString() + '.');
   }
 
   function releaseWant(id) {
-    if (waiting.delete(id)) ctx.accounts.want?.(id, null);
+    if (waiting.has(id)) {
+      ctx.accounts.want?.(id, null);
+      waiting.delete(id);
+    }
   }
 
   function options() {
@@ -81,6 +131,7 @@ function run(ctx, hub, compatibility = null) {
       const mode = values[key] = setting(key);
       if (mode === 'custom') values[key + 'Ids'] = customIds(setting(key + 'Ids'));
     }
+    validatePreferences(values);
     return values;
   }
 
@@ -89,12 +140,13 @@ function run(ctx, hub, compatibility = null) {
     if (refresh || Date.now() - catalogAt >= SHOP_TTL || !catalog.length) {
       catalogFlight = (async () => {
         const items = await api.catalog();
+        if (isStopped()) throw Error('Auto Grind stopped.');
         if (!items.length) throw Error('No weapon cases were found in the catalog.');
         catalog = items;
         catalogAt = Date.now();
-        ctx.settings.setOptions('case', [DEFAULT_CASE, ...items.map(item => ({
+        safely(() => ctx.settings.setOptions('case', [DEFAULT_CASE, ...items.map(item => ({
           value: item.id, label: item.name + ' · ' + money(item.price) + (item.buyable ? '' : ' · owned only'),
-        }))]);
+        }))]));
         return items;
       })().finally(() => { catalogFlight = null; });
       return catalogFlight;
@@ -103,12 +155,13 @@ function run(ctx, hub, compatibility = null) {
   }
 
   function updateView(id, changes) {
+    if (isStopped()) return;
     views.set(id, { ...views.get(id), ...changes });
   }
 
   function rememberProgress(id, me, stage) {
     const boost = Array.isArray(me.activeSpecialEffects) && me.activeSpecialEffects.find(item =>
-      item.name === 'Big Click Boost' && Date.parse(item.activeTill) > Date.now());
+      item?.name === 'Big Click Boost' && Date.parse(item.activeTill) > Date.now());
     updateView(id, {
       rank: me.rank?.name || stage.label, rating: cash(me.premierRating) ? me.premierRating : null,
       stage: stage.label, boostEnd: boost ? Date.parse(boost.activeTill) : null,
@@ -138,31 +191,36 @@ function run(ctx, hub, compatibility = null) {
   }
 
   async function enroll(id, applySettings = false) {
-    if (stopped || !ctx.accounts.get(id)) return fail('Choose an account in Hub.');
-    if (working === id) return fail('Wait for the current batch to finish.');
+    if (isStopped() || typeof id !== 'string' || !ctx.accounts.get(id)) return fail('Choose an account in Hub.');
+    if (working === id || enrolling.has(id) || operations.blocked(id)) return fail('Wait for the current batch or Hub operation to finish.');
     const current = Object.hasOwn(jobs, id) ? jobs[id] : null;
     if (current?.bulkSale) return fail('Wait for the inventory cleanup to finish before changing its plan.');
     if (current && !applySettings && !paused(current)) return success('Auto Grind is already active for this account.');
     if (current && paused(current)) return fail('Review this account in Auto Grind and choose Resume.');
+    enrolling.add(id);
     try {
-      const prefs = options();
-      writeJob(id, {
-        opened: 0, spent: 0, skills: 0, saleQueue: [], ...current, prefs, paused: false, pending: null,
-        ...(current && saleMode(current.prefs) !== prefs.sellMode ? { saleQueue: [] } : {}),
-      });
-    } catch (error) {
-      return fail(error.message);
-    }
-    due.set(id, 0);
-    mapsByAccount.delete(id);
-    cleanupAt.delete(id);
-    const account = ctx.accounts.get(id);
-    updateView(id, { status: account.running ? 'Starting Auto Grind…' : 'Waiting for Hub clicking.' });
-    if (applySettings && !account.running) {
-      try { await hub.start(id); }
-      catch (error) { updateView(id, { status: error.message + ' Start the account in Hub when ready.' }); }
-    }
-    return success('Auto Grind enabled for ' + account.name + (ctx.accounts.get(id)?.running ? '.' : ' · queued until Hub starts it.'));
+      try {
+        const prefs = options();
+        writeJob(id, {
+          opened: 0, spent: 0, skills: 0, saleQueue: [], ...current, prefs, paused: false, pending: null,
+          ...(current && saleMode(current.prefs) !== prefs.sellMode ? { saleQueue: [] } : {}),
+        });
+      } catch (error) {
+        return fail(error?.message || 'Could not save this plan.');
+      }
+      due.set(id, 0);
+      mapsByAccount.delete(id);
+      cleanupAt.delete(id);
+      const account = ctx.accounts.get(id);
+      if (!account) return fail('This account is no longer in Hub.');
+      updateView(id, { status: account.running ? 'Starting Auto Grind…' : 'Waiting for Hub clicking.' });
+      if (applySettings && !account.running) {
+        try { await operations.run(id, () => hub.start(id), 15000); }
+        catch (error) { updateView(id, { status: (error?.message || 'Hub could not start this account.') + ' Start the account in Hub when ready.' }); }
+      }
+      if (isStopped()) return fail('Auto Grind stopped.');
+      return success('Auto Grind enabled for ' + account.name + (ctx.accounts.get(id)?.running ? '.' : ' · queued until Hub starts it.'));
+    } finally { enrolling.delete(id); }
   }
 
   // Record a single write before sending it. An interrupted or ambiguous change is held for review.
@@ -271,12 +329,12 @@ function run(ctx, hub, compatibility = null) {
 
   async function advance(id, job) {
     const prefs = job.prefs;
-    const api = routedSite(ctx, id);
+    const api = site(id);
     // Pausing stops new actions, but an already accepted background sale must
     // still be monitored so other plugins know when the account is released.
     if (job.bulkSale) return monitorCleanup(id, job, api);
     const account = ctx.accounts.get(id);
-    if (account.type !== 'auto') await hub.auto(id);
+    if (account.type !== 'auto') await operations.run(id, () => hub.auto(id), 15000);
     if (!active(id, job)) return;
     if (saleMode(prefs) === 'all' && await cleanInventory(id, job, api)) return;
     if (!active(id, job)) return;
@@ -298,21 +356,23 @@ function run(ctx, hub, compatibility = null) {
     }
     const me = await api.me();
     const stage = me && milestoneOf(me);
-    if (!stage || !cash(me.money) || !whole(me.skillPoints)) throw Error('Waiting for verified rank, cash and skill points.');
+    if (!stage || !cash(me.money) || !whole(me.skillPoints) ||
+        ((me.rank?.id ?? me.rank) >= 18 && !cash(me.premierRating))) throw Error('Waiting for verified rank, Premier rating, cash and skill points.');
     rememberProgress(id, me, stage);
-    const targetReached = cash(me.premierRating) && me.premierRating >= prefs.target && me.rank.id >= 18;
+    const targetReached = cash(me.premierRating) && me.premierRating >= prefs.target && (me.rank?.id ?? me.rank) >= 18;
     const next = await readSkill(id, api, stage, prefs, me);
     const reserve = next?.skill.cost ?? 0;
     updateView(id, { reserve, next: next?.skill, goal: next?.goal });
     if (!active(id, job)) return;
 
-    if (next && Math.floor(me.money * 100 + 1e-7) >= Math.round((reserve + prefs.keepCash) * 100)) {
+    if (next && Math.floor(me.money * 100 + 1e-7) >= Math.ceil((reserve + prefs.keepCash) * 100 - 1e-7)) {
       const { skill } = next;
       const prefix = skill.id[0];
       const fresh = await api.map(prefix);
       const node = fresh.skills.get(skill.id);
       if (!node || node.cost !== skill.cost || node.parent !== skill.parent ||
-        (fresh.rank && me.rank?.id < fresh.rank) || (fresh.premier && !(me.premierRank?.id >= fresh.premier)) ||
+        (fresh.rank && (me.rank?.id ?? me.rank) < fresh.rank) ||
+        (fresh.premier && !((me.premierRank?.id ?? me.premierRank) >= fresh.premier)) ||
         fresh.owned.has(skill.id) || (node.parent && !fresh.owned.has(node.parent))) {
         mapsByAccount.delete(id);
         updateView(id, { status: 'Refreshing skill ownership and prices.' });
@@ -324,7 +384,7 @@ function run(ctx, hub, compatibility = null) {
         if (!refreshed.owned.has(skill.id)) return null;
         mapsByAccount.delete(id);
         updateView(id, { status: 'Bought ' + skill.map + ' · ' + skill.name, reserve: 0, next: null });
-        ctx.log('Applied ' + skill.map + ' · ' + skill.name + ' (' + skill.id + ')', 'ok', id);
+        safely(() => ctx.log('Applied ' + skill.map + ' · ' + skill.name + ' (' + skill.id + ')', 'ok', id));
         return { skills: job.skills + 1 };
       });
       return;
@@ -359,7 +419,8 @@ function run(ctx, hub, compatibility = null) {
       result => {
         if (result?.kind !== 'ok') return null;
         const drops = Array.isArray(result.json) ? result.json : result.json?.openedSkins;
-        if (!Array.isArray(drops) || drops.length !== count) return null;
+        if (!Array.isArray(drops) || drops.length !== count || drops.some(drop => !itemId(drop?._id)) ||
+            new Set(drops.map(drop => drop._id)).size !== count) return null;
         return { opened: job.opened + drops.length, saleQueue: saleMode(prefs) === 'common' ? cheapDropIds(drops, prefs.sellMax) : [] };
       });
     if (!opened) return;
@@ -369,15 +430,21 @@ function run(ctx, hub, compatibility = null) {
 
   async function tick() {
     if (working || stopped || ctx.stopping) return;
+    for (const id of waiting) {
+      if (removed(id) || paused(jobs[id]) || !ctx.accounts.get(id)?.running) safely(() => releaseWant(id));
+    }
+    for (const id of marks) {
+      if (!ctx.accounts.get(id)) safely(() => setMark(id, null));
+    }
     const now = Date.now();
     const ids = Object.keys(jobs).filter(id => (!paused(jobs[id]) || jobs[id].bulkSale) && ctx.accounts.get(id)?.running &&
-      Math.max(due.get(id) || 0, retryAt(id)) <= now);
+      !enrolling.has(id) && !operations.blocked(id) && Math.max(due.get(id) || 0, retryAt(id)) <= now);
     const id = ids.sort((a, b) => (due.get(a) || 0) - (due.get(b) || 0))[0];
     if (!id) return;
     const job = jobs[id];
     due.set(id, now + 5_000);
     if (!ctx.accounts.get(id)?.healthy) {
-      releaseWant(id);
+      safely(() => releaseWant(id));
       updateView(id, { status: 'Waiting for healthy Hub clicking.' });
       return;
     }
@@ -391,93 +458,119 @@ function run(ctx, hub, compatibility = null) {
       updateView(id, { status: 'Waiting for ' + (busy || wanted).what });
       return;
     }
-    releaseWant(id);
+    safely(() => releaseWant(id));
     working = id;
     try {
-      ctx.accounts.setBusy(id, 'Auto Grind');
+      setMark(id, 'Auto Grind');
       await advance(id, job);
     } catch (error) {
-      if (!stopped && !ctx.stopping) postpone(id, error.result, error.message);
+      if (!stopped && !ctx.stopping) postpone(id, error?.result, error?.message || 'Auto Grind could not complete this check.', error);
     } finally {
-      try {
-        ctx.accounts.setBusy(id, !stopped && !ctx.stopping && jobs[id]?.bulkSale ? 'Auto Grind inventory cleanup' : null);
-      } finally { working = null; }
+      if (!isStopped()) safely(() => setMark(id, jobs[id]?.bulkSale ? 'Auto Grind inventory cleanup'
+        : operations.blocked(id) ? 'Auto Grind awaiting Hub operation' : null));
+      working = null;
     }
   }
 
   function toggle(id, action) {
+    if (isStopped()) return fail('Auto Grind stopped.');
     if (typeof id !== 'string' || !Object.hasOwn(jobs, id)) return fail('This account has no Auto Grind plan.');
-    if (working === id) return fail('Wait for the current batch to finish.');
+    if (working === id || enrolling.has(id) || operations.blocked(id)) return fail('Wait for the current batch or Hub operation to finish.');
     const job = jobs[id];
     if (action === 'remove' && job.bulkSale) return fail('Wait for the inventory cleanup to finish before removing its plan.');
-    if (action === 'remove') writeJob(id, null);
-    else writeJob(id, { ...job, paused: action === 'pause', pending: action === 'resume' ? null : job.pending });
-    releaseWant(id);
+    try {
+      if (action === 'remove') writeJob(id, null);
+      else writeJob(id, { ...job, paused: action === 'pause', pending: action === 'resume' ? null : job.pending });
+    } catch { return fail('Could not save this plan change. Try again after restoring storage access.'); }
+    safely(() => releaseWant(id));
     due.delete(id);
     mapsByAccount.delete(id);
     views.delete(id);
+    cleanupAt.delete(id);
+    failures.delete(id);
     return success(action === 'remove' ? 'Auto Grind plan removed.' : action === 'pause' ? 'Auto Grind paused.' : 'Auto Grind resumed.');
   }
 
   ctx.panel.action('refresh-cases', async () => {
+    if (isStopped()) return fail('Auto Grind stopped.');
     const account = ctx.accounts.get(chosen())?.healthy ? ctx.accounts.get(chosen())
       : ctx.accounts.list().find(item => item.healthy);
     if (!account) return fail('Start one Hub account to load the case catalog.');
+    let requested = false;
     try {
       checkCooldown(account.id);
-      await getCatalog(routedSite(ctx, account.id), true);
+      requested = true;
+      await getCatalog(site(account.id), true);
       return success('Loaded ' + catalog.length + ' weapon cases.');
     } catch (error) {
-      if (error.result) postpone(account.id, error.result, error.message);
-      return fail(error.message);
+      if (requested && !isStopped()) postpone(account.id, error?.result, error?.message || 'Could not load cases.', error);
+      return fail(isStopped() ? 'Auto Grind stopped.' : error?.message || 'Could not load cases.');
     }
   });
   ctx.panel.action('preview', async () => {
+    if (isStopped()) return fail('Auto Grind stopped.');
+    const version = ++previewVersion;
     const account = ctx.accounts.get(chosen());
     if (!account?.healthy) return fail('Start the selected account in Hub to preview its plan.');
+    let requested = false;
     try {
       checkCooldown(account.id);
       const prefs = options();
-      const api = routedSite(ctx, account.id);
+      requested = true;
+      const api = site(account.id);
       if (saleMode(prefs) === 'all') {
         const sale = await api.previewInventorySale();
         const text = account.name + ' · ALL non-favorite inventory cleanup: ' + number(sale.count) +
           ' items, preview value ' + money(sale.cost) + '. No price or rarity limit. Existing items are included.';
-        preview = { id: account.id, text };
+        if (!isStopped() && version === previewVersion) preview = { id: account.id, text };
         return success(text);
       }
       const me = await api.me();
       const stage = me && milestoneOf(me);
-      if (!stage || !cash(me.money) || !whole(me.skillPoints)) throw Error('Waiting for verified rank, cash and skill points.');
+      if (!stage || !cash(me.money) || !whole(me.skillPoints) ||
+          ((me.rank?.id ?? me.rank) >= 18 && !cash(me.premierRating))) throw Error('Waiting for verified rank, Premier rating, cash and skill points.');
       const next = await readSkill(account.id, api, stage, prefs, me);
       const reserve = next?.skill.cost ?? 0;
-      const reached = me.rank.id >= 18 && me.premierRating >= prefs.target;
+      const reached = (me.rank?.id ?? me.rank) >= 18 && me.premierRating >= prefs.target;
       const plan = reached && !prefs.continueOpening ? { wait: 'Premier target reached.' }
         : planCases(await getCatalog(api), await api.stock(), me, prefs, reserve);
       const cases = plan.wait || ((plan.kind === 'open' ? 'Open ' : 'Buy ') + number(plan.count) + ' × ' + plan.item.name + '.');
       const skill = next ? ' Next skill: ' + next.skill.map + ' · ' + next.skill.name + ' (' + money(reserve) + ').' : '';
       const text = account.name + ' · ' + stage.label + '. ' + cases + skill;
-      preview = { id: account.id, text };
+      if (!isStopped() && version === previewVersion) preview = { id: account.id, text };
       return success(text);
     } catch (error) {
-      if (error.result) postpone(account.id, error.result, error.message);
-      return fail(error.message);
+      if (requested && !isStopped()) postpone(account.id, error?.result, error?.message || 'Could not preview this plan.', error);
+      return fail(isStopped() ? 'Auto Grind stopped.' : error?.message || 'Could not preview this plan.');
     }
   });
   ctx.panel.action('enroll', () => enroll(chosen(), true));
-  ctx.panel.action('enroll-from-setup', ticket => {
+  ctx.panel.action('enroll-from-setup', async ticket => {
+    if (isStopped()) return fail('Auto Grind stopped.');
+    const now = Date.now();
+    for (const [value, at] of tickets) if (now - at > 30_000) tickets.delete(value);
     const handoff = ctx.shared.get('zsb-account-setup/auto-grind-enrollment');
-    if (!handoff || ticket !== handoff.ticket || Date.now() - handoff.at > 30_000) return fail('Account Setup enrollment expired.');
-    return enroll(handoff.id);
+    if (typeof ticket !== 'string' || !ticket || ticket.length > 128 || tickets.has(ticket) ||
+        !handoff || ticket !== handoff.ticket || !Number.isSafeInteger(handoff.at) ||
+        handoff.at > now || now - handoff.at > 30_000) return fail('Account Setup enrollment expired.');
+    tickets.set(ticket, handoff.at);
+    try {
+      const result = await enroll(handoff.id);
+      if (result.ok === false) tickets.delete(ticket);
+      return result;
+    } catch {
+      tickets.delete(ticket);
+      return fail('Could not save the Auto Grind plan.');
+    }
   });
   for (const action of ['pause', 'resume', 'remove']) ctx.panel.action(action, id => toggle(id, action));
   ctx.shared.set('enrollment', { version: 1 });
   ctx.on('started', id => { if (Object.hasOwn(jobs, id)) due.set(id, 0); });
-  ctx.on('stopped', id => releaseWant(id));
-  ctx.settings.onChange(() => { preview = null; });
+  ctx.on('stopped', id => safely(() => releaseWant(id)));
+  ctx.settings.onChange(() => { preview = null; previewVersion++; });
   // Restore the mark immediately, including during persisted server cooldowns.
   for (const id of Object.keys(jobs)) {
-    if (jobs[id].bulkSale && ctx.accounts.get(id)) ctx.accounts.setBusy(id, 'Auto Grind inventory cleanup');
+    if (jobs[id].bulkSale && ctx.accounts.get(id)) setMark(id, 'Auto Grind inventory cleanup');
   }
   ctx.every(1500, tick);
 
@@ -516,7 +609,9 @@ function run(ctx, hub, compatibility = null) {
       const view = views.get(account.id) || {};
       const cached = ctx.accounts.stats(account.id);
       const rating = view.rating ?? cached?.premier;
-      const status = job.pending ? 'Review ' + job.pending.label
+      const status = operations.blocked(account.id) ? 'Waiting for the previous Hub operation; its outcome is not confirmed'
+        : job.pending ? 'Review ' + job.pending.label
+        : view.storageError ? view.status
         : job.bulkSale ? (job.paused ? 'Paused · finishing existing cleanup' : view.status || 'Monitoring inventory cleanup')
         : job.paused ? 'Paused'
         : retryAt(account.id) > Date.now() ? 'Waiting until ' + new Date(retryAt(account.id)).toLocaleTimeString()
@@ -551,14 +646,19 @@ function run(ctx, hub, compatibility = null) {
   ctx.panel.badge(id => Object.hasOwn(jobs, id) && !paused(jobs[id]) ? 'Auto Grind' : null);
 
   return () => {
+    if (stopped) return;
     stopped = true;
-    for (const id of waiting) releaseWant(id);
-    for (const id of Object.keys(jobs)) if (jobs[id].bulkSale) ctx.accounts.setBusy(id, null);
+    operations.stop();
+    previewVersion++;
+    safely(() => ctx.shared.set('enrollment', null));
+    for (const id of waiting) safely(() => releaseWant(id));
+    for (const id of marks) safely(() => setMark(id, null));
   };
 }
 
 module.exports = {
   start(ctx) {
+    if (cleanup) { safely(cleanup); cleanup = null; }
     const electron = require('electron');
     const compatibility = guard(ctx, electron, 'auto-grind');
     if (!compatibility.ok) return;

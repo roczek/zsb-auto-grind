@@ -39,7 +39,7 @@ See [usage and release history](USAGE.md) for all settings and limitations.
 
 ## Development
 
-Requires Node.js 22+ and Git. There are no npm dependencies to install.
+Requires Node.js 22+ and Git. The offline Node tests need no dependencies.
 
 ```sh
 npm run check
@@ -47,12 +47,25 @@ npm test
 npm run package
 ```
 
-The existing suite contains **45 passing offline tests**, covering rate limits,
+The suite contains **74 offline tests**, covering rate limits,
 restart recovery, inventory handling, persistence failures, and compatibility.
 Tests use synthetic data and mocked Hub interfaces. They do not establish
 current live-service compatibility.
 
-Packaging creates `dist/auto-grind-1.3.1.zip` from committed files in `HEAD`.
+For the isolated panel integration suite, use Node.js 22.12+:
+
+```sh
+npm ci
+npm run test:electron
+```
+
+This uses pinned Electron **45.5.0**, a synthetic local panel, and temporary
+data with automatic cleanup. Windows CI checks RPC arguments, refusals,
+hung requests, and closed-panel behavior. It does not boot Hub or change the
+reviewed Hub/Electron compatibility profiles.
+
+Packaging creates `dist/auto-grind-1.3.2.zip` from committed files in `HEAD`.
+See [CHANGELOG.md](CHANGELOG.md) for the imported stability fixes.
 
 ## Maintenance and attribution
 

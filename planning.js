@@ -17,7 +17,7 @@ const MAPS = {
 
 const idOf = value => value?.id ?? value;
 const whole = value => Number.isSafeInteger(value) && value >= 0;
-const cash = value => Number.isFinite(value) && value >= 0;
+const cash = value => Number.isFinite(value) && value >= 0 && Number.isSafeInteger(Math.ceil(value * 100));
 const skillId = value => typeof value === 'string' && /^[a-f]\d{1,4}$/.test(value);
 const itemId = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
 const cents = value => Math.round(value * 100);
@@ -79,8 +79,9 @@ function unlocked(map, account) {
 }
 
 function milestoneOf(account) {
+  if (!whole(idOf(account.rank))) return undefined;
   return [...MILESTONES].reverse().find(stage => idOf(account.rank) >= stage.rank &&
-    (!stage.rating || account.premierRating >= stage.rating));
+    (!stage.rating || (cash(account.premierRating) && account.premierRating >= stage.rating)));
 }
 
 function customIds(text) {
@@ -156,9 +157,11 @@ function planCases(catalog, owned, account, options, reserved) {
   if (!choices.length) return { wait: 'Waiting for the chosen case to unlock.' };
   const inStock = choices.find(item => whole(stock.get(item.id)) && stock.get(item.id) > 0);
   if (inStock) return { kind: 'open', item: inStock, count: Math.min(batch, stock.get(inStock.id)) };
-  const buy = choices.find(item => item.buyable && cents(item.price) > 0 && cents(item.price) <= cents(options.caseMax));
+  const buy = choices.find(item => item.buyable && cents(item.price) > 0 && item.price <= options.caseMax);
   if (!buy) return { wait: 'Waiting for owned cases or a case within the price limit.' };
-  const available = Math.max(0, cents(account.money) - cents(options.keepCash) - cents(reserved));
+  // Never round a fractional balance up, or a requested reserve down.
+  const available = Math.max(0, Math.floor(account.money * 100 + 1e-7) -
+    Math.ceil(options.keepCash * 100 - 1e-7) - Math.ceil(reserved * 100 - 1e-7));
   const count = Math.min(batch, Math.floor(available / cents(buy.price)));
   if (!count) return { wait: reserved ? 'Saving for the next skill.' : 'Waiting for case money.' };
   return { kind: 'buy', item: buy, count, cost: count * cents(buy.price) / 100 };
